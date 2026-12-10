@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Order 07362226 — Tracking</title>
+<title>D-wing Logistics — Track Your Order</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -101,95 +101,100 @@
 
 <div class="sky"></div>
 
-<script type="application/json" id="data">
-{
-  "trackingNo":"07362226",
-  "placedDate":"November 9, 2026",
-  "statusText":"Shipped",
-  "statusTone":"current",
-  "currentStepIndex":2,
-  "stepLabels":["Ordered","Confirmed","Shipped","Delivered"],
-  "stepDates":["Nov 9","Nov 9","Nov 11","Nov 17"],
-  "carrier":"Korea Post (EMS)",
-  "lastUpdate":"Package is in transit with Korea Post (EMS) — on schedule for November 17 delivery",
-  "lastUpdateTime":"Nov 12, 2026",
-  "lastLocation":"In transit — international leg",
-  "estimatedDelivery":"November 17, 2026 (5 working days)",
-  "timeline":[
-    {"time":"Nov 9, 2026","title":"Order Placed","desc":"Your order has been received"},
-    {"time":"Nov 10, 2026","title":"Order Confirmed","desc":"Preparing shipment with Korea Post (EMS)"},
-    {"time":"Nov 11, 2026","title":"Shipped","desc":"Package has departed with Korea Post (EMS) — estimated 5 working days in transit"},
-    {"time":"Nov 12, 2026","title":"In Transit","desc":"Package is in transit with Korea Post (EMS) — on schedule, estimated delivery November 17"}
-  ],
-  "timelineCurrentLast":true,
-  "items":[
-    {"name":"Cheque","meta":"Qty: 1","price":"N/A","total":"N/A"}
-  ],
-  "itemCount":"1 item",
-  "orderTotal":"Total: $0.00",
-  "shippingName":"Alma Rodriguez",
-  "shippingAddr":"2610 Regal Wood Dr\nHouston, TX 77038",
-  "shippingPhone":"",
-  "paymentLabel":"N/A",
-  "paymentTotal":"Total paid: $10,000"
-}
-</script>
-
 <div class="wrap" id="view"></div>
 
 <script>
 (function(){
-  const dataEl = document.getElementById('data');
   const view = document.getElementById('view');
-  let DATA = JSON.parse(dataEl.textContent);
-  let artifactApi = null;
+  const STEP_LABELS = ["Ordered","Confirmed","Shipped","Delivered"];
+  const TOKEN_KEY = 'dwing_admin_token';
 
   function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function nl2br(s){ return esc(s).replace(/\n/g,'<br>'); }
+  function navHtml(title){ return `<nav><span class="logo">${esc(title)}</span><span class="links"><a href="/" style="color:inherit;text-decoration:none;">Track</a><span>Support</span></span></nav>`; }
 
-  function renderTracker(){
-    const d = DATA;
-    const fillPct = ((d.currentStepIndex+1)/d.stepLabels.length)*100;
-    const steps = d.stepLabels.map((lbl,i)=>{
-      const done = i<=d.currentStepIndex;
-      return `<div class="step ${done?'':'pending'}"><div class="dot">${done?'✓':'○'}</div><span class="lbl">${esc(lbl)}</span><span class="dt">${esc(d.stepDates[i]||'')}</span></div>`;
+  function searchCard(value){
+    return `<div class="glass">
+      <div class="label" style="margin-bottom:12px;font-size:13px;color:var(--ink);font-weight:500;">Find Your Order</div>
+      <form id="trackForm">
+        <div class="field-row">
+          <div class="field"><label for="trackInput">Tracking ID</label><input id="trackInput" name="id" value="${esc(value||'')}" placeholder="e.g. 07362226" autocomplete="off" required></div>
+        </div>
+        <button class="btn" type="submit">Track Order</button>
+      </form>
+    </div>`;
+  }
+
+  function bindSearch(){
+    const f = document.getElementById('trackForm');
+    if(!f) return;
+    f.addEventListener('submit', e => {
+      e.preventDefault();
+      const id = document.getElementById('trackInput').value.trim();
+      if(!id) return;
+      history.pushState(null, '', '/?id=' + encodeURIComponent(id));
+      route();
+    });
+  }
+
+  function shell(inner, value){
+    view.innerHTML = navHtml('D-wing Logistics') + `
+      <h1 class="page-title">Track Your Order</h1>
+      <p class="page-sub">Enter your tracking ID to check the current status</p>` + searchCard(value) + inner;
+    bindSearch();
+  }
+
+  function message(title, text){
+    return `<div class="glass help"><h3>${esc(title)}</h3><p style="margin:0;">${esc(text)}</p></div>`;
+  }
+
+  async function renderTracker(){
+    const id = (new URLSearchParams(location.search).get('id') || '').trim();
+    document.title = id ? `Order ${id} — Tracking` : 'D-wing Logistics — Track Your Order';
+    if(!id){ shell(''); return; }
+    shell(message('Looking up your order…', 'Please wait a moment.'), id);
+    let d;
+    try{
+      const res = await fetch('/api/track/' + encodeURIComponent(id));
+      if(res.status === 404){ shell(message('Order not found', 'We couldn\'t find a shipment with tracking ID ' + id + '. Please check the ID and try again.'), id); return; }
+      if(!res.ok) throw new Error('bad status');
+      d = await res.json();
+    }catch(err){
+      shell(message('Something went wrong', 'We couldn\'t load this order right now. Please try again shortly.'), id);
+      return;
+    }
+    shell(trackerHtml(d), d.trackingNo);
+  }
+
+  function trackerHtml(d){
+    const stepIdx = Math.max(0, Math.min(STEP_LABELS.length-1, d.currentStepIndex||0));
+    const fillPct = ((stepIdx+1)/STEP_LABELS.length)*90;
+    const steps = STEP_LABELS.map((lbl,i)=>{
+      const done = i<=stepIdx;
+      return `<div class="step ${done?'':'pending'}"><div class="dot">${done?'✓':'○'}</div><span class="lbl">${esc(lbl)}</span><span class="dt">${esc((d.stepDates||[])[i]||'')}</span></div>`;
     }).join('');
-
-    const tItems = d.timeline.map((t,i)=>{
-      const isCurrent = d.timelineCurrentLast && i===d.timeline.length-1;
+    const timeline = d.timeline||[];
+    const tItems = timeline.map((t,i)=>{
+      const isCurrent = d.timelineCurrentLast && i===timeline.length-1;
       return `<div class="t-item">
         <div class="t-dot">✓</div>
         <div><div class="t-title">${esc(t.title)} ${isCurrent?'<span class="pill current">Current</span>':''}</div>
         <p class="t-desc">${esc(t.desc)}</p><span class="t-time">${esc(t.time)}</span></div>
       </div>`;
-    }).join('');
-
-    const itemRows = d.items.map(it=>`<div class="item-row">
+    }).join('') || '<p class="t-desc">No events yet.</p>';
+    const itemRows = (d.items||[]).map(it=>`<div class="item-row">
       <div class="item-thumb"></div>
       <div><p class="item-name">${esc(it.name)}</p><p class="item-meta">${esc(it.meta)}</p></div>
       <div class="item-price">${esc(it.price)}<br><span style="color:var(--ink-dim);font-weight:400;">${esc(it.total)}</span></div>
-    </div>`).join('');
-
+    </div>`).join('') || '<p class="t-desc">No items listed.</p>';
     const toneClass = d.statusTone==='good' ? 'good' : 'current';
 
-    view.innerHTML = `
-    <nav><span class="logo">D-wing Logistics</span><span class="links"><span>Track</span><span>Support</span></span></nav>
-    <h1 class="page-title">Track Your Order</h1>
-    <p class="page-sub">Enter your order details to check the current status</p>
-
-    <div class="glass">
-      <div class="label" style="margin-bottom:12px;font-size:13px;color:var(--ink);font-weight:500;">Find Your Order</div>
-      <div class="field-row">
-        <div class="field"><label>Order ID</label><input value="${esc(d.trackingNo)}" readonly></div>
-      </div>
-      <button class="btn" type="button">Track Order</button>
-    </div>
-
+    return `
     <div class="glass">
       <div class="order-head">
         <div><h2>Order ${esc(d.trackingNo)} <span class="pill ${toneClass}">${esc(d.statusText)}</span></h2>
         <p class="placed">Placed on ${esc(d.placedDate)}</p></div>
-        <div class="head-actions"><button>Invoice</button><button>Print</button></div>
+        <div class="head-actions"><button type="button" onclick="window.print()">Print</button></div>
       </div>
       <div class="steps"><div class="fill" style="width:${fillPct}%"></div>${steps}</div>
     </div>
@@ -227,30 +232,109 @@
     <div class="glass help">
       <h3>Need Help with Your Order?</h3>
       <p>Our support team is here to help with any questions</p>
-      <div class="help-btns"><button class="ghost">Contact Support</button><button class="solid">View Order Details</button></div>
+      <div class="help-btns"><button class="ghost" type="button">Contact Support</button></div>
     </div>`;
   }
 
-  function timelineToText(tl){ return tl.map(t=>`${t.time} | ${t.title} | ${t.desc}`).join('\n'); }
-  function itemsToText(items){ return items.map(it=>`${it.name} | ${it.meta} | ${it.price} | ${it.total}`).join('\n'); }
+  /* ---------------- Admin ---------------- */
+
+  function getToken(){ return sessionStorage.getItem(TOKEN_KEY) || ''; }
+  async function api(path, opts){
+    opts = opts || {};
+    const res = await fetch('/api/admin/shipments' + path, {
+      method: opts.method || 'GET',
+      headers: { 'Content-Type':'application/json', 'Authorization':'Bearer ' + getToken() },
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    });
+    let data = null;
+    try{ data = await res.json(); }catch(e){}
+    if(res.status === 401){ sessionStorage.removeItem(TOKEN_KEY); }
+    if(!res.ok) throw Object.assign(new Error((data && data.error) || 'Request failed'), { status: res.status });
+    return data;
+  }
+
+  function setStatus(text, ok){
+    const el = document.getElementById('adminStatus');
+    if(!el) return;
+    el.textContent = text;
+    el.style.color = ok === true ? 'var(--good)' : ok === false ? '#C1432D' : 'var(--ink-dim)';
+  }
+
+  function renderLogin(err){
+    view.innerHTML = navHtml('D-wing Logistics — Admin') + `
+    <div class="glass">
+      <div class="label" style="margin-bottom:14px;font-size:13px;color:var(--ink);font-weight:500;">Admin sign in</div>
+      <form id="loginForm">
+        <div class="field-row"><div class="field"><label for="pw">Admin password</label><input type="password" id="pw" required autocomplete="current-password"></div></div>
+        <button class="btn" type="submit">Sign in</button>
+      </form>
+      <div class="admin-status" id="adminStatus"></div>
+    </div>`;
+    if(err) setStatus(err, false);
+    document.getElementById('loginForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      sessionStorage.setItem(TOKEN_KEY, document.getElementById('pw').value);
+      setStatus('Signing in…');
+      try{ await api(''); renderAdminList(); }
+      catch(err){ renderLogin(err.status === 401 ? 'Incorrect password.' : err.message); }
+    });
+  }
+
+  async function renderAdminList(flash){
+    if(!getToken()){ renderLogin(); return; }
+    let rows;
+    try{ rows = await api(''); }
+    catch(err){ renderLogin(err.status === 401 ? 'Please sign in again.' : err.message); return; }
+    const list = rows.map(r => `<div class="item-row">
+        <div><p class="item-name">${esc(r.trackingNo)} <span class="pill ${r.statusTone==='good'?'good':'current'}">${esc(r.statusText)}</span></p>
+        <p class="item-meta">${esc(r.shippingName)} · ${esc((r.items||[]).map(i=>i.name).join(', ') || 'No items')}</p></div>
+        <div class="item-price head-actions">
+          <button type="button" data-edit="${esc(r.trackingNo)}">Edit</button>
+          <a href="/?id=${encodeURIComponent(r.trackingNo)}" target="_blank" rel="noopener"><button type="button">View</button></a>
+        </div>
+      </div>`).join('') || '<p class="t-desc">No shipments yet. Create your first one below.</p>';
+    view.innerHTML = navHtml('D-wing Logistics — Admin') + `
+    <div class="glass">
+      <div class="label" style="margin-bottom:6px;font-size:13px;color:var(--ink);font-weight:500;">Shipments (${rows.length})</div>
+      ${list}
+      <div class="admin-status" id="adminStatus"></div>
+      <button class="btn" type="button" id="newBtn" style="margin-top:10px;">+ New shipment</button>
+      <button class="btn secondary" type="button" id="logoutBtn" style="margin-top:10px;">Sign out</button>
+    </div>`;
+    if(flash) setStatus(flash, true);
+    view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+      renderEditor(rows.find(r => r.trackingNo === b.getAttribute('data-edit')));
+    });
+    document.getElementById('newBtn').onclick = () => renderEditor(null);
+    document.getElementById('logoutBtn').onclick = () => { sessionStorage.removeItem(TOKEN_KEY); renderLogin(); };
+  }
+
+  function timelineToText(tl){ return (tl||[]).map(t=>`${t.time} | ${t.title} | ${t.desc}`).join('\n'); }
+  function itemsToText(items){ return (items||[]).map(it=>`${it.name} | ${it.meta} | ${it.price} | ${it.total}`).join('\n'); }
   function parseLines(text){ return text.split('\n').map(l=>l.trim()).filter(Boolean); }
 
-  function renderAdmin(){
-    const d = DATA;
-    view.innerHTML = `
-    <nav><span class="logo">D-wing Logistics — Admin</span><span class="links"><span>Live edit</span></span></nav>
+  function renderEditor(existing){
+    const isNew = !existing;
+    const d = existing || {
+      trackingNo:'', placedDate:'', statusText:'Ordered', statusTone:'current', currentStepIndex:0,
+      stepDates:['','','',''], carrier:'', lastUpdate:'', lastUpdateTime:'', lastLocation:'', estimatedDelivery:'',
+      timeline:[], timelineCurrentLast:true, items:[], itemCount:'', orderTotal:'',
+      shippingName:'', shippingAddr:'', shippingPhone:'', paymentLabel:'', paymentTotal:''
+    };
+    const sd = d.stepDates || [];
+    view.innerHTML = navHtml('D-wing Logistics — Admin') + `
     <div class="glass">
-      <div class="label" style="margin-bottom:14px;font-size:13px;color:var(--ink);font-weight:500;">Update this shipment</div>
+      <div class="label" style="margin-bottom:14px;font-size:13px;color:var(--ink);font-weight:500;">${isNew ? 'New shipment' : 'Edit shipment ' + esc(d.trackingNo)}</div>
       <form id="adminForm">
         <div class="field-row">
-          <div class="field"><label>Tracking No.</label><input id="f_trackingNo" value="${esc(d.trackingNo)}"></div>
+          <div class="field"><label>Tracking ID</label><input id="f_trackingNo" value="${esc(d.trackingNo)}" required></div>
           <div class="field"><label>Placed Date</label><input id="f_placedDate" value="${esc(d.placedDate)}"></div>
         </div>
         <div class="field-row">
           <div class="field"><label>Status Text</label><input id="f_statusText" value="${esc(d.statusText)}"></div>
           <div class="field"><label>Status Tone</label>
             <select id="f_statusTone">
-              <option value="current" ${d.statusTone==='current'?'selected':''}>In progress (amber)</option>
+              <option value="current" ${d.statusTone!=='good'?'selected':''}>In progress (amber)</option>
               <option value="good" ${d.statusTone==='good'?'selected':''}>Delivered (green)</option>
             </select>
           </div>
@@ -258,9 +342,12 @@
         <div class="field-row">
           <div class="field"><label>Current Stage</label>
             <select id="f_stepIndex">
-              ${d.stepLabels.map((l,i)=>`<option value="${i}" ${i===d.currentStepIndex?'selected':''}>${esc(l)}</option>`).join('')}
+              ${STEP_LABELS.map((l,i)=>`<option value="${i}" ${i===d.currentStepIndex?'selected':''}>${esc(l)}</option>`).join('')}
             </select>
           </div>
+        </div>
+        <div class="field-row">
+          ${STEP_LABELS.map((l,i)=>`<div class="field" style="min-width:120px;"><label>${esc(l)} date</label><input id="f_step${i}" value="${esc(sd[i]||'')}"></div>`).join('')}
         </div>
         <div class="field-row">
           <div class="field"><label>Carrier</label><input id="f_carrier" value="${esc(d.carrier)}"></div>
@@ -285,7 +372,7 @@
           <textarea id="f_items">${esc(itemsToText(d.items))}</textarea>
         </div></div>
         <div class="field-row">
-          <div class="field"><label>Item count label</label><input id="f_itemCount" value="${esc(d.itemCount)}"></div>
+          <div class="field"><label>Item count label</label><input id="f_itemCount" value="${esc(d.itemCount)}" placeholder="Auto: e.g. 2 items"></div>
           <div class="field"><label>Order total label</label><input id="f_orderTotal" value="${esc(d.orderTotal)}"></div>
         </div>
 
@@ -302,43 +389,47 @@
           <div class="field"><label>Payment Total</label><input id="f_paymentTotal" value="${esc(d.paymentTotal)}"></div>
         </div>
 
-        <button class="btn" type="submit" id="publishBtn">Publish Update</button>
+        <button class="btn" type="submit">${isNew ? 'Create shipment' : 'Save changes'}</button>
       </form>
       <div class="admin-status" id="adminStatus"></div>
-      <p class="admin-note">This publishes a new version of the live page for everyone with the link. Remove <code>#admin</code> from the URL to see the public view.</p>
-      <button class="btn secondary" type="button" id="viewPublicBtn" style="margin-top:10px;">View public page</button>
+      ${isNew ? '' : '<button class="btn secondary" type="button" id="deleteBtn" style="margin-top:10px;color:#C1432D;">Delete shipment</button>'}
+      <button class="btn secondary" type="button" id="backBtn" style="margin-top:10px;">Back to all shipments</button>
     </div>`;
 
-    document.getElementById('viewPublicBtn').onclick = () => { location.hash=''; };
+    document.getElementById('backBtn').onclick = () => renderAdminList();
+    const del = document.getElementById('deleteBtn');
+    if(del) del.onclick = async () => {
+      if(!confirm('Delete shipment ' + d.trackingNo + '? This cannot be undone.')) return;
+      try{ await api('/' + encodeURIComponent(d.trackingNo), { method:'DELETE' }); renderAdminList('Shipment ' + d.trackingNo + ' deleted.'); }
+      catch(err){ setStatus(err.message, false); }
+    };
 
-    document.getElementById('adminForm').addEventListener('submit', async (e) => {
+    document.getElementById('adminForm').addEventListener('submit', async e => {
       e.preventDefault();
-      const statusEl = document.getElementById('adminStatus');
       const g = id => document.getElementById(id).value;
-
-      const newData = {
-        trackingNo: g('f_trackingNo'),
+      const items = parseLines(g('f_items')).map(line=>{
+        const p=line.split('|').map(s=>s.trim());
+        return {name:p[0]||'',meta:p[1]||'',price:p[2]||'',total:p[3]||''};
+      });
+      const body = {
+        trackingNo: g('f_trackingNo').trim(),
         placedDate: g('f_placedDate'),
         statusText: g('f_statusText'),
         statusTone: g('f_statusTone'),
         currentStepIndex: parseInt(g('f_stepIndex'),10),
-        stepLabels: DATA.stepLabels,
-        stepDates: DATA.stepDates,
+        stepDates: STEP_LABELS.map((_,i)=>g('f_step'+i)),
         carrier: g('f_carrier'),
         lastUpdate: g('f_lastUpdate'),
         lastUpdateTime: g('f_lastUpdateTime'),
         lastLocation: g('f_lastLocation'),
         estimatedDelivery: g('f_estimatedDelivery'),
         timeline: parseLines(g('f_timeline')).map(line=>{
-          const parts=line.split('|').map(p=>p.trim());
-          return {time:parts[0]||'',title:parts[1]||'',desc:parts[2]||''};
+          const p=line.split('|').map(s=>s.trim());
+          return {time:p[0]||'',title:p[1]||'',desc:p[2]||''};
         }),
         timelineCurrentLast: document.getElementById('f_tlCurrent').checked,
-        items: parseLines(g('f_items')).map(line=>{
-          const parts=line.split('|').map(p=>p.trim());
-          return {name:parts[0]||'',meta:parts[1]||'',price:parts[2]||'',total:parts[3]||''};
-        }),
-        itemCount: g('f_itemCount'),
+        items,
+        itemCount: g('f_itemCount') || (items.length + (items.length===1?' item':' items')),
         orderTotal: g('f_orderTotal'),
         shippingName: g('f_shippingName'),
         shippingAddr: g('f_shippingAddr'),
@@ -346,39 +437,26 @@
         paymentLabel: g('f_paymentLabel'),
         paymentTotal: g('f_paymentTotal')
       };
-
-      DATA = newData;
-      dataEl.textContent = JSON.stringify(DATA, null, 2);
-
-      if(!artifactApi){
-        statusEl.textContent = 'Publishing isn\'t available in this session — open this page from claude.ai as the owner to publish.';
-        statusEl.style.color = '#C1432D';
-        return;
-      }
-      statusEl.textContent = 'Publishing…';
-      statusEl.style.color = 'var(--ink-dim)';
+      setStatus('Saving…');
       try{
-        const fullHtml = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-        await artifactApi.publish(fullHtml);
-        statusEl.textContent = 'Published — the live link is now updated for everyone.';
-        statusEl.style.color = 'var(--good)';
+        if(isNew) await api('', { method:'POST', body });
+        else await api('/' + encodeURIComponent(d.trackingNo), { method:'PUT', body });
+        renderAdminList('Shipment ' + body.trackingNo + ' saved.');
       }catch(err){
-        statusEl.textContent = 'Could not publish (' + (err && err.code ? err.code : 'error') + '). Try again.';
-        statusEl.style.color = '#C1432D';
+        if(err.status === 401) renderLogin('Please sign in again.');
+        else setStatus(err.message, false);
       }
     });
   }
 
   function route(){
-    if(location.hash === '#admin') renderAdmin(); else renderTracker();
+    if(location.hash === '#admin'){ document.title = 'D-wing Logistics — Admin'; renderAdminList(); }
+    else renderTracker();
   }
 
   window.addEventListener('hashchange', route);
+  window.addEventListener('popstate', route);
   route();
-
-  if(window.claude && window.claude.use){
-    window.claude.use('artifact').then(a => { artifactApi = a; }).catch(()=>{});
-  }
 })();
 </script>
 </body>
